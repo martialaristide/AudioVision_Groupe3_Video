@@ -1,0 +1,11 @@
+Dossier optionnel : copiez ici ffmpeg.exe et ffprobe.exe (third_party/ffmpeg/bin/)
+pour livrer FFmpeg avec l'application. Prenez une version « full » (par exemple
+gyan.dev, ffmpeg-release-full) : elle contient libx264 et le filtre « subtitles »
+nécessaires à l'incrustation des sous-titres.
+
+Ordre de recherche (identique au module du groupe 2) :
+ 1. variable d'environnement AUDIOVISION_FFMPEG (et AUDIOVISION_FFPROBE)
+ 2. third_party/ffmpeg/bin/ffmpeg.exe (ce dossier)
+ 3. application empaquetée : mêmes sous-dossiers dans sys._MEIPASS et à côté de l'exécutable
+ 4. ffmpeg du PATH (ex. winget install Gyan.FFmpeg)
+ 5. FFmpeg du module du groupe 2, puis paquet pip imageio-ffmpeg (sans ffprobe)

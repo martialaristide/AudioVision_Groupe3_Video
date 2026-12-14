@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "audiovision-module-video"
+version = "0.1.0"
+description = "AudioVision Studio — Module 3 : studio vidéo (calage, sous-titres, export MP4) et application intégrée"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["PySide6>=6.6", "numpy>=1.26", "scipy>=1.11", "soundfile>=0.12.1", "imageio-ffmpeg>=0.5"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+groupe2 = ["audiovision-module-mixage @ git+https://github.com/maxenceschnieder/AudioVision_Groupe2_Mixage.git"]
+
+[project.scripts]
+audiovision-studio = "module_video.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["module_video*"]

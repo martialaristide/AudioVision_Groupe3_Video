@@ -1,0 +1,9 @@
+# AudioVision Studio — Module 3 (studio vidéo et intégration)
+# Python 3.10 à 3.13, Windows 10/11 (testé aussi sous Linux)
+PySide6>=6.6          # interface, aperçu vidéo (Qt Multimedia)
+numpy>=1.26           # calage (corrélation par FFT)
+scipy>=1.11           # lissage de l'énergie pour le calage
+soundfile>=0.12.1     # lecture des propriétés du mixage WAV
+imageio-ffmpeg>=0.5   # FFmpeg de secours si FFmpeg n'est pas livré avec l'application
+# Module du groupe 2 : installé à part par installer_windows.bat
+# (dossier voisin ..\AudioVision_Groupe2_Mixage s'il existe, sinon depuis GitHub).
