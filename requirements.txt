@@ -1,5 +1,5 @@
 # AudioVision Studio — Module 3 (studio vidéo et intégration)
-# Python 3.10 à 3.13, Windows 10/11 (testé aussi sous Linux)
+# Python 3.10 à 3.14, Windows 10/11 (testé aussi sous Linux)
 PySide6>=6.6          # interface, aperçu vidéo (Qt Multimedia)
 numpy>=1.26           # calage (corrélation par FFT)
 scipy>=1.11           # lissage de l'énergie pour le calage

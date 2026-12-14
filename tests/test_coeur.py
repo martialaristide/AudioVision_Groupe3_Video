@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 import shutil
 import subprocess
 import threading
@@ -29,9 +31,26 @@ def sha(p) -> str:
 
 
 def flux(path) -> list[dict]:
-    out = subprocess.run([ffmpeg.find_ffprobe(), "-v", "error", "-show_streams", "-of", "json", str(path)],
-                         capture_output=True, check=True).stdout
-    return json.loads(out)["streams"]
+    """Pistes d'un fichier, comme ffprobe : avec ffprobe s'il existe, sinon en lisant « ffmpeg -i ».
+
+    Le FFmpeg d'imageio-ffmpeg (installé par défaut sous Windows) n'a pas de ffprobe.
+    """
+    if ffmpeg.find_ffprobe() and not os.environ.get("AV_TEST_SANS_FFPROBE"):
+        out = subprocess.run([ffmpeg.find_ffprobe(), "-v", "error", "-show_streams", "-of", "json", str(path)],
+                             capture_output=True, check=True).stdout
+        return json.loads(out)["streams"]
+    texte = subprocess.run([ffmpeg.find_ffmpeg(), "-hide_banner", "-nostdin", "-i", str(path)],
+                           capture_output=True).stderr.decode("utf-8", "replace")
+    pistes = []
+    for m in re.finditer(r"Stream #\d+:\d+(?:\[\w+\])?(?:\((\w+)\))?: (Video|Audio|Subtitle): (\w+)([^\n]*)", texte):
+        langue, genre, codec, reste = m.groups()
+        d = {"codec_type": genre.lower(), "codec_name": codec, "tags": {"language": langue} if langue else {}}
+        if genre == "Audio":
+            hz = re.search(r"(\d+) Hz", reste)
+            d["sample_rate"] = hz.group(1) if hz else "0"
+            d["channels"] = 2 if "stereo" in reste else 1 if "mono" in reste else 0
+        pistes.append(d)
+    return pistes
 
 
 # ------------------------------------------------------------------ lecture
