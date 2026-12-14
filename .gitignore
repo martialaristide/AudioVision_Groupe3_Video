@@ -1,0 +1,14 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+third_party/ffmpeg/
+third_party/whisper/
