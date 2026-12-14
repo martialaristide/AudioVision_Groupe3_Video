@@ -114,3 +114,25 @@ def test_fenetre_trois_onglets_et_mixage_transmis(app, medias, tmp_path):
     assert Path(w.studio.project.mix).name.startswith("mix_groupe2")
     w.editor.shutdown()
     w.studio.shutdown()
+
+
+
+def test_volume_de_l_apercu(app, tmp_path, monkeypatch):
+    from PySide6.QtCore import QSettings
+
+    from module_video.gui import studio
+
+    if not studio.HAVE_PREVIEW:
+        pytest.skip("Qt Multimedia absent")
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path))
+    p = studio.Preview()
+    p.volume.setValue(50)
+    assert 0 < p.video_out.volume() < 0.5 and p.video_out.volume() == p.mix_out.volume()  # échelle perçue
+    p.volume.setValue(100)
+    assert p.mix_out.volume() == pytest.approx(1.0)
+    p.mute_btn.setChecked(True)
+    assert p.video_out.isMuted() and p.mix_out.isMuted() and p.mute_btn.text() == "🔇"
+    p.mute_btn.setChecked(False)
+    p.volume.setValue(30)
+    assert studio.Preview().volume.value() == 30                 # volume mémorisé

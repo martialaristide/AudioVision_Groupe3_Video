@@ -6,7 +6,7 @@ import logging
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGroupBox, QHBoxLayout, QLabel,
                                QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider,
@@ -102,11 +102,26 @@ class Preview(QWidget):
         self.source = QComboBox()
         self.source.addItems(["Écouter le mixage calé", "Écouter le son d'origine"])
         self.source.currentIndexChanged.connect(self._on_source)
+        self.mute_btn = QPushButton("🔊")
+        self.mute_btn.setCheckable(True)
+        self.mute_btn.setFixedWidth(40)
+        self.mute_btn.setToolTip("Couper le son de l'aperçu")
+        self.mute_btn.toggled.connect(self._on_mute)
+        self.volume = QSlider(Qt.Orientation.Horizontal)
+        self.volume.setRange(0, 100)
+        self.volume.setFixedWidth(110)
+        self.volume.setToolTip("Volume de l'aperçu (l'export n'est pas modifié)")
+        self.volume.valueChanged.connect(self._on_volume)
         bar.addWidget(self.play_btn)
         bar.addWidget(self.slider, 1)
         bar.addWidget(self.time)
         bar.addWidget(self.source)
+        bar.addWidget(self.mute_btn)
+        bar.addWidget(self.volume)
         lay.addLayout(bar)
+        self._settings = QSettings("AudioVision", "Studio")
+        self.volume.setValue(int(self._settings.value("apercu/volume", 80)))
+        self._on_volume(self.volume.value())
 
         self._sync_timer = QTimer(self)
         self._sync_timer.setInterval(400)
@@ -131,6 +146,25 @@ class Preview(QWidget):
         self.mix.setSource(QUrl.fromLocalFile(path) if path else QUrl())
         self._apply_mute()
 
+    def _on_volume(self, v: int) -> None:
+        """Volume de l'aperçu, échelle perçue (le curseur suit l'oreille, pas la valeur linéaire)."""
+        if HAVE_PREVIEW:
+            try:
+                from PySide6.QtMultimedia import QtAudio
+                g = QtAudio.convertVolume(v / 100, QtAudio.VolumeScale.LogarithmicVolumeScale,
+                                          QtAudio.VolumeScale.LinearVolumeScale)
+            except Exception:
+                g = (v / 100) ** 2
+            self.video_out.setVolume(g)
+            self.mix_out.setVolume(g)
+        self.mute_btn.setText("🔇" if v == 0 or self.mute_btn.isChecked() else "🔊")
+        if hasattr(self, "_settings"):
+            self._settings.setValue("apercu/volume", v)
+
+    def _on_mute(self, muted: bool) -> None:
+        self.mute_btn.setText("🔇" if muted or self.volume.value() == 0 else "🔊")
+        self._apply_mute()
+
     def _on_source(self, i: int) -> None:
         self.use_mix = i == 0
         self._apply_mute()
@@ -140,8 +174,9 @@ class Preview(QWidget):
         if not HAVE_PREVIEW:
             return
         has_mix = not self.mix.source().isEmpty()
-        self.video_out.setMuted(self.use_mix and has_mix)
-        self.mix_out.setMuted(not (self.use_mix and has_mix))
+        coupe = self.mute_btn.isChecked() if hasattr(self, "mute_btn") else False
+        self.video_out.setMuted(coupe or (self.use_mix and has_mix))
+        self.mix_out.setMuted(coupe or not (self.use_mix and has_mix))
 
     # ---------------------------------------------------------------- transport
     def toggle(self) -> None:
