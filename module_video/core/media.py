@@ -161,6 +161,7 @@ class MixInfo:
     format: str = "wav"
     manifest_path: str | None = None
     warnings: list[str] = field(default_factory=list)
+    project_file: str | None = None      # projet .avproj du groupe 2, s'il est retrouvé
 
 
 def read_mix(path: str | os.PathLike) -> MixInfo:
@@ -202,8 +203,15 @@ def read_mix(path: str | os.PathLike) -> MixInfo:
             warnings.append(f"Durée déclarée {float(manifest['duration']):.2f} s, réelle {real[0]:.2f} s.")
     for w in warnings:
         log.warning("Mixage : %s", w)
+    project_file = None
+    if manifest and manifest.get("project") and manifest_path:
+        cand = Path(manifest["project"])
+        for c in ([cand] if cand.is_absolute() else [Path(manifest_path).parent / cand, Path(manifest_path).parent.parent / cand]):
+            if c.is_file():
+                project_file = str(c)
+                break
     return MixInfo(str(audio), real[0], real[1], real[2], audio.suffix.lstrip(".").lower() or "wav",
-                   manifest_path, warnings)
+                   manifest_path, warnings, project_file)
 
 
 def _audio_props(path: Path) -> tuple[float, int, int]:

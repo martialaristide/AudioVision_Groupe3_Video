@@ -16,7 +16,7 @@ Classe AIA4 (ÉNSP Yaoundé) : logiciel Windows **AudioVision Studio**. Une conv
 
 - `module_video/core/` : `ffmpeg.py` (recherche, progression, annulation), `media.py` (propriétés vidéo, son, manifeste du groupe 2), `sync.py` (calage par corrélation des attaques, précision 1 ms), `subtitles.py` (SRT, règles 2 × 42 caractères, 1 à 7 s), `project.py` (`audiovision.studio/v1`), `export.py` (MP4).
 - `module_video/gui/studio.py` : widget `VideoStudio` ; `module_video/app.py` : fenêtre à trois onglets.
-- 30 tests au vert (`python -m pytest`, interface en `QT_QPA_PLATFORM=offscreen`).
+- 42 tests (41 au vert, 1 sauté sans modèle Whisper) (`python -m pytest`, interface en `QT_QPA_PLATFORM=offscreen`).
 - L'application démarre avec le groupe 2 amélioré, avec sa version d'origine, et sans lui.
 
 ## Règles non négociables (chacune a ses tests)
@@ -34,18 +34,14 @@ Classe AIA4 (ÉNSP Yaoundé) : logiciel Windows **AudioVision Studio**. Une conv
 - **FFmpeg d'`imageio-ffmpeg`** : pas de ffprobe (repli déjà prévu dans `media.py`) ; l'incrustation demande un FFmpeg « full » (libx264 + libass), vérifié par `ffmpeg.capabilities()`.
 - **Calage** : énergie sur 10 ms glissantes (une fenêtre de 1 ms fait « osciller » la musique) ; confiance = hauteur du pic en écarts-types × unicité du pic.
 
-## Prochaine tâche : transcription Whisper (onglet Sous-titres)
+## Transcription Whisper : fait
 
-Le bouton « Transcrire la parole (Whisper) » existe, désactivé. À faire dans `core/transcribe.py` + branchement dans `gui/studio.py` :
+`core/transcribe.py` + section 4 de l'onglet. faster-whisper sur CPU (`int8`), modèle cherché dans `AUDIOVISION_WHISPER_MODEL`, `third_party/whisper/<taille>`, puis `%LOCALAPPDATA%\AudioVision\whisper`, chargé avec `local_files_only=True`. Source « voix séparées » : pistes de voix du projet du groupe 2 (`regions_from_mix_project`, lu en direct dans l'éditeur via `studio.mix_project_provider`), replacées par `Clip.start + t - in_point`, puis décalage du calage. Garde-fous : VAD, `condition_on_previous_text=False`, rejet `no_speech_prob`/`avg_logprob`/`compression_ratio`. Le nom de l'intervenant entre dans le texte (règle des 42 caractères). Tests avec un faux moteur qui « entend » les bips ; `-m slow` avec le vrai modèle.
 
-1. `faster-whisper` sur CPU (`compute_type="int8"`), GPU seulement s'il est détecté ; modèle **livré** dans `third_party/whisper/<taille>` et chargé avec `local_files_only=True` (aucun internet).
-2. Entrée : de préférence **chaque voix séparée du groupe 1** (plus propre, et on sait qui parle : « Intervenant A / B »), replacée sur la timeline du `.avproj` du groupe 2 (`Clip.start`, `in_point`, `duration`) ; à défaut, le mixage, avec `vad_filter=True` (sinon Whisper invente du texte sur le silence).
-3. Conversion interne en 16 kHz mono (`media.extract_audio`), jamais dans les fichiers échangés.
-4. Segments -> `subtitles.make_readable()` -> SRT ; décalage `project.offset` appliqué (`SubtitleTrack.shifted`).
-5. Tâche dans un `Worker` avec progression (segments traités / durée) et Annuler en moins de 2 s.
-6. Tests : silence -> « Aucune parole détectée » et aucun sous-titre ; modèle `tiny` pour les tests rapides, `@pytest.mark.slow` pour le modèle livré.
+## Prochaine tâche
 
-Ensuite : éditeur de sous-titres (modifier, couper, fusionner), puis installeur (PyInstaller en dossier, Inno Setup, FFmpeg full + ffprobe, modèle Whisper, test sur un PC sans Python).
+1. **Éditeur de sous-titres** dans l'onglet : tableau début / fin / texte, modifier, couper, fusionner, supprimer, horodatage invalide refusé, aperçu synchronisé (cliquer une ligne place la lecture), enregistrement du SRT.
+2. **Installeur** : PyInstaller en dossier, Inno Setup, FFmpeg « full » + ffprobe dans `third_party/ffmpeg/bin`, modèle Whisper dans `third_party/whisper/small`, test sur un PC sans Python.
 
 ## Façon de travailler
 

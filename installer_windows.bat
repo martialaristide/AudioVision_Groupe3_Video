@@ -16,5 +16,17 @@ if exist "..\AudioVision_Groupe2_Mixage\pyproject.toml" (
     pip install "git+https://github.com/maxenceschnieder/AudioVision_Groupe2_Mixage.git"
 )
 echo.
+echo === Transcription automatique (Whisper) ===
+pip install -r requirements-whisper.txt || echo La transcription ne sera pas disponible.
+echo.
+echo Modèle Whisper à télécharger une seule fois (internet nécessaire) :
+echo   1 = small (recommandé pour le français, environ 480 Mo)
+echo   2 = base  (plus léger, environ 145 Mo)
+echo   3 = plus tard
+choice /c 123 /n /m "Votre choix (1, 2 ou 3) : "
+if errorlevel 3 goto fin
+if errorlevel 2 (python scripts\telecharger_modele_whisper.py base) else (python scripts\telecharger_modele_whisper.py small)
+:fin
+echo.
 echo Installation terminée. Lancez lancer_windows.bat
 pause

@@ -111,6 +111,7 @@ class MainWindow(QMainWindow):
 
         if self.editor is not None:
             self.editor.mixExported.connect(self._mix_received)
+            self.studio.mix_project_provider = self.editor.current_project
         self.studio.exported.connect(lambda p: self.statusBar().showMessage(f"Vidéo exportée : {p}", 10000))
         self._build_menus()
         self.statusBar().showMessage(f"FFmpeg : {ffmpeg.find_ffmpeg() or 'introuvable'}", 10000)

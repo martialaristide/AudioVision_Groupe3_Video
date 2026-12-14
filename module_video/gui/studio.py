@@ -16,7 +16,8 @@ from ..core.errors import VideoError
 from ..core.export import ExportResult, export_video
 from ..core.media import VIDEO_EXTENSIONS, VideoInfo, probe_video, read_mix
 from ..core.project import ExportSettings, VideoProject
-from ..core.subtitles import SubtitleTrack, read_srt
+from ..core import transcribe as tr
+from ..core.subtitles import SubtitleTrack, read_srt, write_srt
 from ..core.sync import SyncResult, estimate_offset
 from .workers import Worker
 
@@ -29,6 +30,8 @@ try:
 except Exception:  # pragma: no cover - dépend de l'installation
     HAVE_PREVIEW = False
 
+SOURCES = [("voix", "Voix séparées (recommandé)"), ("mix", "Mixage du groupe 2"), ("video", "Son de la vidéo")]
+LANGUES = [("fr", "Français"), ("en", "Anglais"), (None, "Détection automatique")]
 MODES = [("aucun", "Sans sous-titres"), ("incrustes", "Incrustés dans l'image"),
          ("piste", "Piste désactivable (lecteur vidéo)")]
 
@@ -260,8 +263,15 @@ class VideoStudio(QWidget):
         self.info: VideoInfo | None = None
         self.track: SubtitleTrack | None = None
         self._job: Worker | None = None
+        self._mix_project_file: str | None = None
+        #: fonction qui renvoie le projet ouvert dans l'éditeur du groupe 2 (branchée par app.py)
+        self.mix_project_provider = None
+        #: fabrique du moteur de transcription (remplaçable dans les tests)
+        self.engine_factory = tr.WhisperEngine
+        self._whisper = (False, "Vérification de la transcription…")
         self._build()
         self._refresh()
+        QTimer.singleShot(300, self._check_whisper)  # import de Whisper : après l'ouverture de la fenêtre
 
     # ------------------------------------------------------------------ interface
     def _section(self, titre: str) -> tuple[QGroupBox, QVBoxLayout]:
@@ -287,6 +297,7 @@ class VideoStudio(QWidget):
         self._steps = QVBoxLayout(side)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(side)
         scroll.setMinimumWidth(360)
@@ -330,15 +341,34 @@ class VideoStudio(QWidget):
         self.srt_btn = QPushButton("Charger un fichier SRT…")
         self.srt_btn.clicked.connect(self.choose_srt)
         self.whisper_btn = QPushButton("Transcrire la parole (Whisper)")
-        self.whisper_btn.setEnabled(False)
-        self.whisper_btn.setToolTip("Prochaine étape du projet : transcription automatique hors ligne.")
+        self.whisper_btn.clicked.connect(self.transcribe)
+        self.source_box = QComboBox()
+        for key, label in SOURCES:
+            self.source_box.addItem(label, key)
+        self.source_box.currentIndexChanged.connect(lambda _: self._refresh())
+        self.lang_box = QComboBox()
+        for key, label in LANGUES:
+            self.lang_box.addItem(label, key)
+        trans = QVBoxLayout()
+        for etiquette, boite in (("Source :", self.source_box), ("Langue :", self.lang_box)):
+            boite.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            boite.setMinimumContentsLength(12)
+            ligne = QHBoxLayout()
+            lbl = QLabel(etiquette)
+            lbl.setFixedWidth(62)
+            ligne.addWidget(lbl)
+            ligne.addWidget(boite, 1)
+            trans.addLayout(ligne)
         self.mode_box = QComboBox()
+        self.mode_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.mode_box.setMinimumContentsLength(12)
         for key, label in MODES:
             self.mode_box.addItem(label, key)
         self.mode_box.currentIndexChanged.connect(self._on_mode)
         self.srt_info = self._note("Aucun sous-titre.")
-        l4.addWidget(self.srt_btn)
+        l4.addLayout(trans)
         l4.addWidget(self.whisper_btn)
+        l4.addWidget(self.srt_btn)
         l4.addWidget(self.mode_box)
         l4.addWidget(self.srt_info)
 
@@ -404,6 +434,7 @@ class VideoStudio(QWidget):
             self._error("Mixage", str(exc))
             return False
         self.project.mix = mix.path
+        self._mix_project_file = mix.project_file
         texte = f"{Path(mix.path).name}\n{mix.duration:.2f} s, {mix.sample_rate} Hz, {mix.channels} canaux"
         if mix.warnings:
             texte += "\n⚠ " + "\n⚠ ".join(mix.warnings)
@@ -449,7 +480,7 @@ class VideoStudio(QWidget):
         self._job.progress.connect(lambda f, m: (self.progress.setValue(int(f * 1000)), self.export_info.setText(m)))
         self._job.succeeded.connect(on_ok)
         self._job.failed.connect(lambda m: self._error(label, m))
-        self._job.cancelled.connect(lambda: self.export_info.setText(f"{label} annulé : aucun fichier n'a été écrit."))
+        self._job.cancelled.connect(lambda: self.export_info.setText(f"{label} : opération annulée, aucun fichier n'a été écrit."))
         self._job.finished.connect(self._done)
         self.progress.setValue(0)
         self.progress.show()
@@ -466,6 +497,75 @@ class VideoStudio(QWidget):
     def _sync_done(self, res: SyncResult) -> None:
         self.set_offset(res.offset)
         self.sync_info.setText(res.describe())
+
+    # ------------------------------------------------------------------ transcription
+    def _check_whisper(self) -> None:
+        self._whisper = tr.availability()
+        self.whisper_btn.setToolTip(self._whisper[1])
+        self._refresh()
+
+    def _voice_project(self):
+        if self.mix_project_provider is not None:
+            try:
+                p = self.mix_project_provider()
+                if p is not None and tr.regions_from_mix_project(p):
+                    return p
+            except Exception as exc:
+                log.warning("Projet du groupe 2 illisible : %s", exc)
+        return self._mix_project_file
+
+    def _regions(self) -> tuple[list, float]:
+        """Morceaux à transcrire et décalage à appliquer, selon la source choisie."""
+        source = self.source_box.currentData()
+        if source == "voix":
+            projet = self._voice_project()
+            if projet is None:
+                raise VideoError("Aucune voix séparée trouvée : exportez d'abord le mixage depuis l'onglet "
+                                 "« Montage audio », ou choisissez la source « Mixage ».")
+            regions = tr.regions_from_mix_project(projet)
+            if not regions:
+                raise VideoError("Le projet du groupe 2 ne contient aucune piste de voix.")
+            return regions, self.project.offset
+        if source == "mix":
+            return [tr.Region(self.project.mix, 0.0, None, 0.0)], self.project.offset
+        return [tr.Region(self.project.video, 0.0, None, 0.0)], 0.0   # son déjà calé sur l'image
+
+    def _srt_output(self) -> Path:
+        base = Path(self.project.video or self.project.mix or "transcription")
+        dossier = self.workspace / "30_video"
+        out = dossier / f"{base.stem}_soustitres.srt"
+        i = 1
+        while out.exists():
+            out = dossier / f"{base.stem}_soustitres_{i}.srt"
+            i += 1
+        return out
+
+    def transcribe(self) -> None:
+        try:
+            regions, offset = self._regions()
+        except VideoError as exc:
+            self._error("Transcription", str(exc))
+            return
+        langue = self.lang_box.currentData()
+        duree = self.info.duration if self.info else None
+        sortie = self._srt_output()
+        fabrique = self.engine_factory
+
+        def travail(progress, cancel):
+            progress(0.0, "Chargement du modèle Whisper…")
+            moteur = fabrique()
+            res = tr.transcribe_regions(regions, moteur, language=langue, offset=offset,
+                                        video_duration=duree, progress=progress, cancel=cancel)
+            write_srt(res.track, sortie)
+            return str(sortie), res
+
+        self._start(travail, self._transcribe_done, "Transcription")
+
+    def _transcribe_done(self, resultat) -> None:
+        chemin, res = resultat
+        if self.set_subtitles(chemin):
+            self.srt_info.setText(f"{Path(chemin).name} : {res.summary()}")
+            self.export_info.setText("Sous-titres prêts. Vérifiez-les dans l'aperçu avant d'exporter.")
 
     def choose_export(self) -> None:
         if not self.project.video:
@@ -542,8 +642,13 @@ class VideoStudio(QWidget):
 
     def _refresh(self, busy: bool = False) -> None:
         has_video, has_mix = bool(self.project.video), bool(self.project.mix)
-        for w in (self.video_btn, self.mix_btn, self.srt_btn, self.offset_box, self.mode_box):
+        for w in (self.video_btn, self.mix_btn, self.srt_btn, self.offset_box, self.mode_box,
+                  self.source_box, self.lang_box):
             w.setEnabled(not busy)
+        source = self.source_box.currentData()
+        source_ok = {"voix": has_mix or self.mix_project_provider is not None, "mix": has_mix,
+                     "video": has_video and bool(self.info and self.info.has_audio)}[source]
+        self.whisper_btn.setEnabled(not busy and self._whisper[0] and source_ok)
         self.auto_btn.setEnabled(not busy and has_video and has_mix and bool(self.info and self.info.has_audio))
         self.export_btn.setEnabled(not busy and has_video)
 

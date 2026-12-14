@@ -83,7 +83,7 @@ def test_annuler_l_export_depuis_l_interface(app, medias, tmp_path):
     s.cancel()
     assert attendre(app, lambda: not s.busy(), 10)
     app.processEvents()
-    assert "annulé" in s.export_info.text() and not (tmp_path / "annule.mp4").exists()
+    assert "annulée" in s.export_info.text() and not (tmp_path / "annule.mp4").exists()
     s.shutdown()
 
 
@@ -136,3 +136,70 @@ def test_volume_de_l_apercu(app, tmp_path, monkeypatch):
     p.mute_btn.setChecked(False)
     p.volume.setValue(30)
     assert studio.Preview().volume.value() == 30                 # volume mémorisé
+
+
+
+@needs_ffmpeg
+def test_transcription_depuis_le_mixage_dans_l_onglet(app, medias, tmp_path):
+    from test_transcription import OreilleBips
+
+    from conftest import BIPS
+    from module_video.gui.studio import VideoStudio
+
+    s = VideoStudio(workspace=tmp_path)
+    s.engine_factory = OreilleBips
+    s._whisper = (True, "faux moteur")
+    s.set_video(str(medias["video"]))
+    s.set_mix(str(medias["mix"]))
+    s.set_offset(DECALAGE)
+    s.source_box.setCurrentIndex(1)                     # mixage du groupe 2
+    assert s.whisper_btn.isEnabled()
+    s.transcribe()
+    assert attendre(app, lambda: not s.busy())
+    app.processEvents()
+    srt = list((tmp_path / "30_video").glob("*_soustitres.srt"))
+    assert len(srt) == 1 and s.project.subtitles == str(srt[0])
+    debuts = [round(c.start, 2) for c in s.track.cues]
+    assert debuts == [round(b, 2) for b in BIPS]         # mixage en avance de 0,3 s, recalé sur l'image
+    assert s.mode_box.currentData() == "incrustes" and "3 sous-titres" in s.srt_info.text()
+    s.shutdown()
+
+
+def test_bouton_whisper_desactive_sans_modele(app, tmp_path):
+    from module_video.gui.studio import VideoStudio
+
+    s = VideoStudio(workspace=tmp_path)
+    s._whisper = (False, "Aucun modèle Whisper trouvé.")
+    s._refresh()
+    assert not s.whisper_btn.isEnabled()
+
+
+@needs_ffmpeg
+def test_voix_separees_lues_dans_l_editeur_du_groupe_2(app, medias, tmp_path):
+    pytest.importorskip("module_mixage")
+    import soundfile as sf
+    from test_transcription import OreilleBips
+
+    from conftest import bips
+    from module_video.app import MainWindow
+
+    a, b = tmp_path / "voix_A.wav", tmp_path / "voix_B.wav"
+    sf.write(a, bips([1.0, 3.0], duree=5.0, sr=16000, bruit=0.001), 16000)
+    sf.write(b, bips([2.0], duree=5.0, sr=16000, bruit=0.001, seed=2), 16000)
+    w = MainWindow(workspace=tmp_path)
+    w.editor.import_group1([str(a), str(b)])
+    assert attendre(app, lambda: sum(len(t.clips) for t in w.editor.current_project().tracks) >= 2, 20)
+    w.studio.engine_factory = OreilleBips
+    w.studio._whisper = (True, "faux moteur")
+    w.studio.set_video(str(medias["video"]))
+    w.studio.source_box.setCurrentIndex(0)              # voix séparées
+    w.studio._refresh()
+    assert w.studio.whisper_btn.isEnabled()
+    w.studio.transcribe()
+    assert attendre(app, lambda: not w.studio.busy())
+    app.processEvents()
+    textes = [c.display_text for c in w.studio.track.cues]       # nom de l'intervenant + phrase
+    assert textes and all(t.startswith(("Intervenant A", "Intervenant B")) for t in textes)
+    assert "2 intervenants" in w.studio.srt_info.text()
+    w.editor.shutdown()
+    w.studio.shutdown()

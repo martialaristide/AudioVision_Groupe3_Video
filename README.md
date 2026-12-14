@@ -15,15 +15,22 @@ Réunit aussi les trois modules dans une seule fenêtre : **Traitement vocal**, 
 2. Double-cliquez sur `installer_windows.bat`, puis sur `lancer_windows.bat`.
 
 L'installeur prend le module du groupe 2 dans le dossier voisin s'il existe (avec vos modifications locales),
-sinon sur GitHub.
+sinon sur GitHub. Il installe aussi la transcription et propose de télécharger **une seule fois** le modèle
+Whisper (« small », environ 480 Mo, recommandé pour le français ; ou « base », environ 145 Mo). Ensuite,
+tout fonctionne sans internet. Pour le télécharger plus tard :
+
+```powershell
+python scripts\telecharger_modele_whisper.py small
+```
 
 En ligne de commande :
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\activate
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.txt -r requirements-whisper.txt
 pip install -e ..\AudioVision_Groupe2_Mixage
+python scripts\telecharger_modele_whisper.py small
 python -m module_video
 ```
 
@@ -34,7 +41,7 @@ python -m module_video
 | 1. Vidéo | MP4, MOV, MKV, AVI… ; affiche taille, images par seconde, durée, son |
 | 2. Son | Reçoit **automatiquement** le mixage exporté depuis l'onglet « Montage audio » (Ctrl + E), ou se choisit à la main (WAV ou manifeste `.wav.json`) |
 | 3. Calage | Calage automatique (son de la caméra comparé au mixage), puis réglage fin à la milliseconde |
-| 4. Sous-titres | Fichier SRT ; incrustés dans l'image ou en piste désactivable. La transcription Whisper est la prochaine étape |
+| 4. Sous-titres | **Transcription automatique Whisper**, hors ligne : depuis les voix séparées (avec le nom de chaque intervenant), le mixage ou le son de la vidéo ; ou fichier SRT. Incrustés dans l'image ou en piste désactivable |
 | 5. Export | MP4 H.264 + AAC 48 kHz stéréo, avec progression et bouton Annuler |
 
 L'aperçu joue l'image avec le mixage calé (ou le son d'origine, pour comparer) et affiche le sous-titre courant.
@@ -72,14 +79,16 @@ démarre 300 ms après le début de l'image ; une valeur négative coupe le déb
 ## Tests
 
 ```bash
-python -m pytest          # 30 tests : vraie vidéo générée, export, calage, sous-titres, interface sans écran
+python -m pytest          # 42 tests : vraie vidéo générée, export, calage, sous-titres, transcription, interface
+python -m pytest -m slow  # avec le vrai modèle Whisper (après téléchargement)
 ```
 
 ## Arborescence
 
 | Dossier | Contenu |
 |---|---|
-| `module_video/core/` | FFmpeg, médias, calage, sous-titres, projet, export (sans interface) |
+| `module_video/core/` | FFmpeg, médias, calage, sous-titres, transcription Whisper, projet, export (sans interface) |
+| `scripts/` | Téléchargement du modèle Whisper |
 | `module_video/gui/` | Onglet « Studio vidéo » (widget `VideoStudio` intégrable) |
 | `module_video/app.py` | Fenêtre AudioVision Studio à trois onglets |
 | `tests/` | Tests pytest |
