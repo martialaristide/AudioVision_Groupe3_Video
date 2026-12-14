@@ -203,3 +203,22 @@ def test_voix_separees_lues_dans_l_editeur_du_groupe_2(app, medias, tmp_path):
     assert "2 intervenants" in w.studio.srt_info.text()
     w.editor.shutdown()
     w.studio.shutdown()
+
+
+
+@needs_ffmpeg
+def test_source_de_transcription_choisie_automatiquement(app, medias, tmp_path):
+    """Cas réel : éditeur du groupe 2 vide, l'utilisateur charge seulement une vidéo."""
+    pytest.importorskip("module_mixage")
+    from module_video.app import MainWindow
+
+    w = MainWindow(workspace=tmp_path)
+    w.studio._whisper = (True, "faux moteur")
+    w.studio.set_video(str(medias["video"]))
+    assert w.studio.source_box.currentData() == "video" and w.studio.whisper_btn.isEnabled()
+    w.studio.source_box.setCurrentIndex(0)              # voix séparées : l'éditeur n'en a aucune
+    assert not w.studio.whisper_btn.isEnabled()
+    w.studio.set_mix(str(medias["mix"]))
+    assert w.studio.source_box.currentData() == "mix"
+    w.editor.shutdown()
+    w.studio.shutdown()

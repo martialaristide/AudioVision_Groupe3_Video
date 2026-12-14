@@ -423,6 +423,7 @@ class VideoStudio(QWidget):
         if not self.info.has_audio:
             self.sync_info.setText("Cette vidéo n'a pas de son : réglez le décalage à la main (0 ms par défaut).")
         self.preview.set_video(self.info.path)
+        self._choose_source()
         self._changed()
         return True
 
@@ -440,6 +441,7 @@ class VideoStudio(QWidget):
             texte += "\n⚠ " + "\n⚠ ".join(mix.warnings)
         self.mix_info.setText(texte)
         self.preview.set_mix(mix.path)
+        self._choose_source()
         self._changed()
         return True
 
@@ -503,6 +505,24 @@ class VideoStudio(QWidget):
         self._whisper = tr.availability()
         self.whisper_btn.setToolTip(self._whisper[1])
         self._refresh()
+
+    def _has_voices(self) -> bool:
+        """Des voix séparées sont-elles vraiment disponibles (éditeur du groupe 2 ou projet du mixage) ?"""
+        try:
+            projet = self._voice_project()
+            return projet is not None and bool(tr.regions_from_mix_project(projet))
+        except Exception:
+            return False
+
+    def _choose_source(self) -> None:
+        """Source par défaut : voix séparées si présentes, sinon mixage, sinon son de la vidéo."""
+        if self._has_voices():
+            cle = "voix"
+        elif self.project.mix:
+            cle = "mix"
+        else:
+            cle = "video"
+        self.source_box.setCurrentIndex(next(i for i, (k, _) in enumerate(SOURCES) if k == cle))
 
     def _voice_project(self):
         if self.mix_project_provider is not None:
@@ -646,8 +666,10 @@ class VideoStudio(QWidget):
                   self.source_box, self.lang_box):
             w.setEnabled(not busy)
         source = self.source_box.currentData()
-        source_ok = {"voix": has_mix or self.mix_project_provider is not None, "mix": has_mix,
-                     "video": has_video and bool(self.info and self.info.has_audio)}[source]
+        source_ok = {"voix": self._has_voices, "mix": lambda: has_mix,
+                     "video": lambda: has_video and bool(self.info and self.info.has_audio)}[source]()
+        self.whisper_btn.setToolTip(self._whisper[1] if not self._whisper[0] else
+                                    "" if source_ok else "Cette source est vide : choisissez-en une autre.")
         self.whisper_btn.setEnabled(not busy and self._whisper[0] and source_ok)
         self.auto_btn.setEnabled(not busy and has_video and has_mix and bool(self.info and self.info.has_audio))
         self.export_btn.setEnabled(not busy and has_video)
