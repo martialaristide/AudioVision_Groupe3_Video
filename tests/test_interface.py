@@ -1,0 +1,116 @@
+"""Interface (sans écran : QT_QPA_PLATFORM=offscreen) : onglet Studio vidéo et fenêtre à trois onglets."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from conftest import DECALAGE, needs_ffmpeg  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def attendre(app, condition, delai=60.0):
+    t0 = time.monotonic()
+    while not condition() and time.monotonic() - t0 < delai:
+        app.processEvents()
+        time.sleep(0.02)
+    return condition()
+
+
+@needs_ffmpeg
+def test_parcours_complet_dans_l_onglet(app, medias, tmp_path):
+    from module_video.gui.studio import VideoStudio
+
+    s = VideoStudio(workspace=tmp_path)
+    assert not s.export_btn.isEnabled() and not s.auto_btn.isEnabled()
+    assert s.set_video(str(medias["video"]))
+    assert s.set_mix(str(medias["mix"]))
+    assert s.auto_btn.isEnabled() and s.export_btn.isEnabled()
+
+    s.auto_sync()                                     # dans un fil séparé
+    assert s.busy() and not s.export_btn.isEnabled()  # interface verrouillée pendant le calcul
+    assert attendre(app, lambda: not s.busy())
+    app.processEvents()
+    assert abs(s.offset_box.value() - DECALAGE * 1000) <= 5
+    assert "fiable" in s.sync_info.text()
+
+    assert s.set_subtitles(str(medias["srt"]))
+    assert s.mode_box.currentData() == "incrustes"
+    s.mode_box.setCurrentIndex(2)                     # piste désactivable (plus rapide)
+    recu = []
+    s.exported.connect(recu.append)
+    s.export(str(tmp_path / "final.mp4"))
+    assert attendre(app, lambda: not s.busy())
+    app.processEvents()
+    assert recu and Path(recu[0]).is_file() and "Terminé" in s.export_info.text()
+
+    s.save_project(str(tmp_path / "projet.avstudio.json"))
+    d = json.loads((tmp_path / "projet.avstudio.json").read_text(encoding="utf-8"))
+    assert d["offset"] == pytest.approx(DECALAGE, abs=0.005) and d["export"]["subtitle_mode"] == "piste"
+    s2 = VideoStudio(workspace=tmp_path)
+    assert s2.load_project(str(tmp_path / "projet.avstudio.json"))
+    assert s2.offset_box.value() == s.offset_box.value() and s2.mode_box.currentData() == "piste"
+    s.shutdown()
+    s2.shutdown()
+
+
+@needs_ffmpeg
+def test_annuler_l_export_depuis_l_interface(app, medias, tmp_path):
+    from module_video.gui.studio import VideoStudio
+
+    s = VideoStudio(workspace=tmp_path)
+    s.set_video(str(medias["video"]))
+    s.set_mix(str(medias["mix"]))
+    s.mode_box.setCurrentIndex(0)
+    s.project.export.preset = "veryslow"
+    s.set_subtitles(str(medias["srt"]))
+    s.mode_box.setCurrentIndex(1)                      # incrustation : réencodage
+    s.export(str(tmp_path / "annule.mp4"))
+    assert s.cancel_btn.isVisibleTo(s)
+    s.cancel()
+    assert attendre(app, lambda: not s.busy(), 10)
+    app.processEvents()
+    assert "annulé" in s.export_info.text() and not (tmp_path / "annule.mp4").exists()
+    s.shutdown()
+
+
+def test_erreur_lisible_sans_trace_python(app, tmp_path):
+    from module_video.gui.studio import VideoStudio
+
+    s = VideoStudio(workspace=tmp_path)
+    assert not s.set_video(str(tmp_path / "absente.mp4"))
+    assert "introuvable" in s.export_info.text() and "Traceback" not in s.export_info.text()
+
+
+@needs_ffmpeg
+def test_fenetre_trois_onglets_et_mixage_transmis(app, medias, tmp_path):
+    pytest.importorskip("module_mixage")
+    from module_video.app import MainWindow, apply_app_theme
+
+    apply_app_theme(app)
+    w = MainWindow(workspace=tmp_path)
+    titres = [w.tabs.tabText(i) for i in range(w.tabs.count())]
+    assert titres == ["1. Traitement vocal", "2. Montage audio", "3. Studio vidéo"]
+    assert w.editor is not None
+    w.studio.set_video(str(medias["video"]))
+
+    w.editor.import_group1([str(medias["mix"])])       # une piste quelconque dans l'éditeur du groupe 2
+    attendre(app, lambda: any(t.clips for t in w.editor.current_project().tracks), 20)
+    w.editor.export_mix(str(tmp_path / "mix_groupe2.wav"), "wav")
+    assert attendre(app, lambda: bool(w.studio.project.mix), 30)   # reçu par le studio sans clic
+    assert Path(w.studio.project.mix).name.startswith("mix_groupe2")
+    w.editor.shutdown()
+    w.studio.shutdown()
