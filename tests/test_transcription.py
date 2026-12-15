@@ -199,5 +199,11 @@ def test_processus_separe_silence(tmp_path):
         tr.run_transcription_process([Region(str(silence), 0.0, None, 0.0)], engine="test_transcription:OreilleBips")
 
 
-def test_moitie_des_coeurs_au_plus():
-    assert 1 <= tr.default_threads() <= max(1, (os.cpu_count() or 2) // 2)
+def test_nombre_de_fils_raisonnable(monkeypatch):
+    monkeypatch.delenv("AUDIOVISION_WHISPER_THREADS", raising=False)
+    assert tr.default_threads(8) == 2          # i7-7700HQ (4 cœurs, 8 fils) : le portable qui s'est figé
+    assert tr.default_threads(4) == 2
+    assert tr.default_threads(2) == 1
+    assert tr.default_threads(16) == 4 and tr.default_threads(32) == 4
+    monkeypatch.setenv("AUDIOVISION_WHISPER_THREADS", "6")
+    assert tr.default_threads(8) == 6

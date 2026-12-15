@@ -111,9 +111,19 @@ def find_model(size: str | None = None) -> Path | None:
     return None
 
 
-def default_threads() -> int:
-    """La moitié des cœurs (4 au plus) : Windows et l'application restent utilisables pendant le calcul."""
-    return max(1, min(4, (os.cpu_count() or 2) // 2))
+def default_threads(logical: int | None = None) -> int:
+    """Nombre de fils pour Whisper : un quart des fils du processeur (2 au moins, 4 au plus).
+
+    Cas réel : un portable Core i7-7700HQ (4 cœurs, 8 fils) s'est figé quand
+    Whisper occupait 7 fils pendant plusieurs minutes (surchauffe). Avec 2 fils,
+    les cœurs physiques restent en partie libres pour Windows et l'aperçu.
+    ``AUDIOVISION_WHISPER_THREADS`` permet d'imposer une autre valeur.
+    """
+    env = os.environ.get("AUDIOVISION_WHISPER_THREADS")
+    if env and env.isdigit() and int(env) > 0:
+        return int(env)
+    n = logical or os.cpu_count() or 2
+    return max(1, min(n // 2, max(2, min(4, n // 4))))
 
 
 def available_models() -> list[tuple[str, Path]]:
