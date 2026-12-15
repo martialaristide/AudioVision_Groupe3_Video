@@ -222,3 +222,32 @@ def test_source_de_transcription_choisie_automatiquement(app, medias, tmp_path):
     assert w.studio.source_box.currentData() == "mix"
     w.editor.shutdown()
     w.studio.shutdown()
+
+
+@needs_ffmpeg
+def test_interface_utilise_le_processus_separe(app, medias, tmp_path, monkeypatch):
+    """Avec le vrai Whisper, l'onglet passe par le processus séparé (priorité basse, Annuler immédiat)."""
+    from module_video.core import transcribe as tr
+    from module_video.gui.studio import VideoStudio
+
+    vrai = tr.run_transcription_process
+    appels = []
+
+    def espion(regions, **kw):
+        appels.append(dict(kw))
+        kw.pop("engine_kwargs", None)
+        return vrai(regions, engine="test_transcription:OreilleBips", **kw)
+
+    monkeypatch.setattr(tr, "run_transcription_process", espion)
+    s = VideoStudio(workspace=tmp_path)            # engine_factory = WhisperEngine (comme en vrai)
+    s._whisper = (True, "modèle présent")
+    s.model_box.addItem("base (rapide, PC modeste)", str(tmp_path / "base"))
+    s.set_video(str(medias["video"]))
+    s.set_mix(str(medias["mix"]))
+    s.set_offset(0.3)
+    s.transcribe()
+    assert attendre(app, lambda: not s.busy())
+    app.processEvents()
+    assert appels and appels[0]["engine_kwargs"] == {"model_dir": str(tmp_path / "base")}
+    assert s.track is not None and len(s.track.cues) == 3
+    s.shutdown()

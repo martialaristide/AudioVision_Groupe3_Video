@@ -141,3 +141,63 @@ def test_vrai_modele_sur_du_silence_et_du_bruit(tmp_path):
         sf.write(f, x, tr.RATE)
         with pytest.raises(NoSpeech):
             transcribe_regions([Region(str(f), 0.0, None, 0.0)], moteur)
+
+
+
+# ---------------------------------------------------------------- processus séparé (PC qui ne se fige plus)
+
+class OreilleLente(OreilleBips):
+    """Simule un vrai modèle sur un PC lent : chaque phrase prend du temps."""
+
+    def transcribe(self, samples, language):
+        import time
+
+        for seg in super().transcribe(samples, language):
+            time.sleep(1.5)
+            yield seg
+
+
+class MoteurQuiPlante:
+    def __init__(self, **_):
+        os._exit(3)               # comme un processus tué par le manque de mémoire
+
+
+@needs_ffmpeg
+def test_processus_separe_meme_resultat(voix):
+    regions = regions_from_mix_project(projet_groupe2(*voix))
+    etapes = []
+    res = tr.run_transcription_process(regions, engine="test_transcription:OreilleBips", offset=0.3,
+                                       progress=lambda f, m: etapes.append(f))
+    assert [round(c.start, 2) for c in res.track.cues] == [2.3, 10.8, 12.8]
+    assert etapes and etapes[-1] == 1.0
+
+
+@needs_ffmpeg
+def test_processus_separe_annulation_immediate(voix):
+    import time
+
+    stop = threading.Event()
+    threading.Timer(1.5, stop.set).start()
+    t0 = time.monotonic()
+    with pytest.raises(Cancelled):
+        tr.run_transcription_process([Region(voix[0], 0.0, None, 0.0)], engine="test_transcription:OreilleLente",
+                                     cancel=stop)
+    assert time.monotonic() - t0 < 4.5          # arrêté net, sans attendre la phrase en cours
+
+
+@needs_ffmpeg
+def test_processus_qui_meurt_message_clair(voix):
+    with pytest.raises(tr.TranscriptionError, match="base"):
+        tr.run_transcription_process([Region(voix[0], 0.0, None, 0.0)], engine="test_transcription:MoteurQuiPlante")
+
+
+@needs_ffmpeg
+def test_processus_separe_silence(tmp_path):
+    silence = tmp_path / "silence.wav"
+    sf.write(silence, np.zeros(tr.RATE * 2, np.float32), tr.RATE)
+    with pytest.raises(NoSpeech):
+        tr.run_transcription_process([Region(str(silence), 0.0, None, 0.0)], engine="test_transcription:OreilleBips")
+
+
+def test_moitie_des_coeurs_au_plus():
+    assert 1 <= tr.default_threads() <= max(1, (os.cpu_count() or 2) // 2)

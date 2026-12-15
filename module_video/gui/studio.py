@@ -349,8 +349,10 @@ class VideoStudio(QWidget):
         self.lang_box = QComboBox()
         for key, label in LANGUES:
             self.lang_box.addItem(label, key)
+        self.model_box = QComboBox()
+        self.model_box.setToolTip("« base » : plus rapide et plus léger. « small » : plus précis, plus lourd.")
         trans = QVBoxLayout()
-        for etiquette, boite in (("Source :", self.source_box), ("Langue :", self.lang_box)):
+        for etiquette, boite in (("Source :", self.source_box), ("Langue :", self.lang_box), ("Modèle :", self.model_box)):
             boite.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             boite.setMinimumContentsLength(12)
             ligne = QHBoxLayout()
@@ -503,6 +505,14 @@ class VideoStudio(QWidget):
     # ------------------------------------------------------------------ transcription
     def _check_whisper(self) -> None:
         self._whisper = tr.availability()
+        self.model_box.clear()
+        notes = {"tiny": "très rapide, peu précis", "base": "rapide, PC modeste", "small": "précis, plus lourd",
+                 "medium": "très précis, très lourd"}
+        for taille, chemin in tr.available_models():
+            self.model_box.addItem(f"{taille} ({notes.get(taille, 'modèle')})", str(chemin))
+        # sur un PC modeste, « base » d'abord s'il est présent (la transcription reste fluide)
+        i = self.model_box.findText("base", Qt.MatchFlag.MatchStartsWith)
+        self.model_box.setCurrentIndex(max(0, i))
         self.whisper_btn.setToolTip(self._whisper[1])
         self._refresh()
 
@@ -571,11 +581,18 @@ class VideoStudio(QWidget):
         sortie = self._srt_output()
         fabrique = self.engine_factory
 
+        modele = self.model_box.currentData()
+
         def travail(progress, cancel):
-            progress(0.0, "Chargement du modèle Whisper…")
-            moteur = fabrique()
-            res = tr.transcribe_regions(regions, moteur, language=langue, offset=offset,
-                                        video_duration=duree, progress=progress, cancel=cancel)
+            if fabrique is tr.WhisperEngine:
+                # vrai Whisper : processus séparé, priorité basse, moitié des cœurs, Annuler immédiat
+                res = tr.run_transcription_process(
+                    regions, engine_kwargs={"model_dir": modele} if modele else {}, language=langue,
+                    offset=offset, video_duration=duree, progress=progress, cancel=cancel)
+            else:  # moteur fourni (tests)
+                progress(0.0, "Chargement du modèle Whisper…")
+                res = tr.transcribe_regions(regions, fabrique(), language=langue, offset=offset,
+                                            video_duration=duree, progress=progress, cancel=cancel)
             write_srt(res.track, sortie)
             return str(sortie), res
 
@@ -663,7 +680,7 @@ class VideoStudio(QWidget):
     def _refresh(self, busy: bool = False) -> None:
         has_video, has_mix = bool(self.project.video), bool(self.project.mix)
         for w in (self.video_btn, self.mix_btn, self.srt_btn, self.offset_box, self.mode_box,
-                  self.source_box, self.lang_box):
+                  self.source_box, self.lang_box, self.model_box):
             w.setEnabled(not busy)
         source = self.source_box.currentData()
         source_ok = {"voix": self._has_voices, "mix": lambda: has_mix,

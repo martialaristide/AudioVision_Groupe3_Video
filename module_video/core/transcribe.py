@@ -111,6 +111,25 @@ def find_model(size: str | None = None) -> Path | None:
     return None
 
 
+def default_threads() -> int:
+    """La moitié des cœurs (4 au plus) : Windows et l'application restent utilisables pendant le calcul."""
+    return max(1, min(4, (os.cpu_count() or 2) // 2))
+
+
+def available_models() -> list[tuple[str, Path]]:
+    """Modèles présents sur ce PC, du plus léger au plus précis."""
+    ordre = ("tiny", "base", "small", "medium")
+    trouves = {}
+    for d in model_dirs():
+        if (d / "model.bin").is_file():
+            trouves.setdefault(d.name, d)
+        for s in ordre:
+            if (d / s / "model.bin").is_file():
+                trouves.setdefault(s, d / s)
+    return [(s, trouves[s]) for s in ordre if s in trouves] + \
+           [(k, v) for k, v in trouves.items() if k not in ordre]
+
+
 def availability() -> tuple[bool, str]:
     """La transcription est-elle possible sur ce PC ? Et sinon, pourquoi (en français)."""
     try:
@@ -128,7 +147,7 @@ def availability() -> tuple[bool, str]:
 class WhisperEngine:
     """faster-whisper, hors ligne. Le chargement prend quelques secondes."""
 
-    def __init__(self, model_dir: str | os.PathLike | None = None):
+    def __init__(self, model_dir: str | os.PathLike | None = None, threads: int | None = None):
         try:
             from faster_whisper import WhisperModel
         except Exception as exc:
@@ -146,7 +165,7 @@ class WhisperEngine:
             pass
         try:
             self.model = WhisperModel(str(path), device=device, compute_type=compute, local_files_only=True,
-                                      cpu_threads=max(1, (os.cpu_count() or 2) - 1))
+                                      cpu_threads=threads or default_threads())
         except Exception as exc:
             raise TranscriptionError(f"Le modèle Whisper n'a pas pu être chargé ({path.name}).", str(exc)) from exc
         self.name = path.name
@@ -268,3 +287,97 @@ def transcribe_regions(regions: list[Region], engine: Engine, *, language: str |
     if progress:
         progress(1.0, "Transcription terminée")
     return TranscriptionResult(SubtitleTrack(lisibles, language or "fr"), intervenants, parole, rejetes)
+
+
+
+# ---------------------------------------------------------------------- processus séparé
+
+def _lower_priority() -> None:
+    """Priorité basse pour ce processus : le reste du PC passe avant la transcription."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            BELOW_NORMAL = 0x00004000
+            ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), BELOW_NORMAL)
+        else:
+            os.nice(10)
+    except Exception:  # pragma: no cover - dépend du système
+        pass
+
+
+def _load(spec: str):
+    module, _, name = spec.partition(":")
+    import importlib
+
+    return getattr(importlib.import_module(module), name)
+
+
+def _child(queue, regions, engine_spec, engine_kwargs, language, offset, video_duration, low_priority):
+    if low_priority:
+        _lower_priority()
+    try:
+        moteur = _load(engine_spec)(**engine_kwargs)
+        queue.put(("p", 0.02, "Modèle chargé, transcription en cours…"))
+        res = transcribe_regions(regions, moteur, language=language, offset=offset, video_duration=video_duration,
+                                 progress=lambda f, m: queue.put(("p", f, m)))
+        queue.put(("ok", res))
+    except VideoError as exc:
+        queue.put(("err", type(exc).__name__, str(exc), exc.details))
+    except BaseException as exc:  # jamais de trace Python à l'écran
+        queue.put(("err", "TranscriptionError", f"Erreur pendant la transcription : {exc}", repr(exc)))
+
+
+def run_transcription_process(regions: list[Region], *, engine: str = "module_video.core.transcribe:WhisperEngine",
+                              engine_kwargs: dict | None = None, language: str | None = "fr", offset: float = 0.0,
+                              video_duration: float | None = None, progress=None,
+                              cancel: threading.Event | None = None, low_priority: bool = True) -> TranscriptionResult:
+    """Transcription dans un **processus séparé**, en priorité basse.
+
+    - le processeur reste partagé avec Windows et l'interface (plus de PC figé) ;
+    - Annuler arrête le processus immédiatement, même au milieu d'une phrase ;
+    - si le processus meurt (mémoire insuffisante...), un message clair remplace le plantage.
+    """
+    import multiprocessing as mp
+    import queue as q
+
+    ctx = mp.get_context("spawn")
+    file = ctx.Queue()
+    proc = ctx.Process(target=_child, daemon=True,
+                       args=(file, regions, engine, engine_kwargs or {}, language, offset, video_duration, low_priority))
+    if progress:
+        progress(0.0, "Chargement du modèle Whisper…")
+    proc.start()
+    try:
+        while True:
+            if cancel is not None and cancel.is_set():
+                raise Cancelled()
+            try:
+                msg = file.get(timeout=0.1)
+            except q.Empty:
+                if not proc.is_alive():
+                    try:  # dernier message arrivé juste avant la fin
+                        msg = file.get(timeout=0.5)
+                    except q.Empty:
+                        raise TranscriptionError(
+                            "La transcription s'est arrêtée brutalement (mémoire insuffisante ?). "
+                            "Essayez le modèle « base », plus léger.", f"code de sortie {proc.exitcode}")
+                else:
+                    continue
+            if msg[0] == "p":
+                if progress:
+                    progress(msg[1], msg[2])
+            elif msg[0] == "ok":
+                return msg[1]
+            else:
+                _, nom, texte, details = msg
+                raise {"NoSpeech": NoSpeech, "Cancelled": Cancelled}.get(nom, TranscriptionError)(texte) \
+                    if nom != "TranscriptionError" else TranscriptionError(texte, details)
+    finally:
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(2.0)
+            if proc.is_alive():
+                proc.kill()
+        proc.join(1.0)
+        file.close()

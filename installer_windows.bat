@@ -20,8 +20,8 @@ echo === Transcription automatique (Whisper) ===
 pip install -r requirements-whisper.txt || echo La transcription ne sera pas disponible.
 echo.
 echo Modèle Whisper à télécharger une seule fois (internet nécessaire) :
-echo   1 = small (recommandé pour le français, environ 480 Mo)
-echo   2 = base  (plus léger, environ 145 Mo)
+echo   1 = small (plus précis, environ 480 Mo, PC récent)
+echo   2 = base  (plus léger et plus rapide, environ 145 Mo, PC modeste)
 echo   3 = plus tard
 choice /c 123 /n /m "Votre choix (1, 2 ou 3) : "
 if errorlevel 3 goto fin
